@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>大蛇吃小蛇 · 贪吃蛇 iPad 版</title>
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --grid: #11161d;
+      --player: #4ade80; /* 绿色 */
+      --ai: #60a5fa;     /* 蓝色 */
+      --small: #facc15;  /* 金色（小蛇）*/
+      --danger: #f87171; /* 红色（警示/被吃）*/
+      --ui: #e5e7eb;     /* UI 文字 */
+      --muted: #9ca3af;  /* 次要文字 */
+      --btn: #1f2937;    /* 按钮底色 */
+    }
+    html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ui); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; }
+    .wrap { position: relative; width: 100%; height: 100%; overflow: hidden; }
+    canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; touch-action: none; }
+    .hud { position: absolute; top: 8px; left: 8px; right: 8px; display: flex; justify-content: space-between; align-items: center; gap: 8px; pointer-events: none; }
+    .pill { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.08); padding: 6px 10px; border-radius: 999px; font-weight: 600; pointer-events: auto; }
+    .controls { position: absolute; bottom: 16px; left: 16px; display: grid; grid-template-columns: 64px 64px 64px; grid-template-rows: 64px 64px 64px; gap: 8px; opacity: 0.9; }
+    .btn { background: var(--btn); border: 1px solid rgba(255,255,255,0.08); border-radius: 16px; display: flex; align-items: center; justify-content: center; font-size: 20px; user-select: none; -webkit-user-select: none; touch-action: manipulation; color: var(--ui); }
+    .btn:active { transform: scale(0.98); }
+    .btn.empty { background: transparent; border: none; }
+    .actions { position: absolute; bottom: 16px; right: 16px; display: grid; gap: 8px; }
+    .action-btn { background: var(--btn); border: 1px solid rgba(255,255,255,0.08); border-radius: 14px; padding: 10px 14px; font-weight: 700; }
+    .overlay { position: absolute; inset: 0; display: grid; place-items: center; background: radial-gradient(1200px 800px at 50% 0%, rgba(255,255,255,0.05), rgba(0,0,0,0)); pointer-events: none; }
+    .card { pointer-events: auto; background: rgba(17,24,39,0.9); border: 1px solid rgba(255,255,255,0.08); border-radius: 24px; padding: 18px 20px; max-width: 680px; margin: 24px; box-shadow: 0 10px 40px rgba(0,0,0,0.35); }
+    .card h1 { margin: 0 0 8px 0; font-size: 22px; }
+    .card p { margin: 6px 0; color: var(--muted); line-height: 1.5; }
+    .card .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .card .row .action-btn { font-size: 16px; }
+    .legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: 13px; }
+    .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; margin-right: 6px; vertical-align: -2px; }
+    .dot.player { background: var(--player); }
+    .dot.ai { background: var(--ai); }
+    .dot.small { background: var(--small); }
+    @media (max-width: 720px) {
+      .card { border-radius: 18px; padding: 16px; }
+      .controls { grid-template-columns: 56px 56px 56px; grid-template-rows: 56px 56px 56px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <canvas id="game"></canvas>
+
+    <div class="hud">
+      <div class="pill" id="score">长度：0｜击败：0</div>
+      <div class="pill" id="status">准备中</div>
+      <div class="pill"><span class="legend"><span class="dot player"></span>你 <span class="dot ai"></span>大蛇 <span class="dot small"></span>小蛇</span></div>
+    </div>
+
+    <!-- 方向控制（iPad 触控） -->
+    <div class="controls" aria-label="方向键">
+      <div class="btn empty"></div>
+      <div class="btn" data-dir="up">▲</div>
+      <div class="btn empty"></div>
+      <div class="btn" data-dir="left">◀</div>
+      <div class="btn" data-dir="down">▼</div>
+      <div class="btn" data-dir="right">▶</div>
+      <div class="btn empty"></div>
+      <div class="btn empty"></div>
+      <div class="btn empty"></div>
+    </div>
+
+    <!-- 动作按钮 -->
+    <div class="actions">
+      <button class="action-btn" id="btn-start">开始 / 继续</button>
+      <button class="action-btn" id="btn-pause">暂停</button>
+      <button class="action-btn" id="btn-restart">重新开始</button>
+    </div>
+
+    <div class="overlay" id="overlay">
+      <div class="card">
+        <h1>大蛇吃小蛇 · 贪吃蛇</h1>
+        <p>规则：吃比你小的 <b>小蛇</b> 会 <b>变长</b>；遇到比你大的 <b>大蛇</b> 会被吃掉（游戏结束）。同理，大蛇之间也会互相吃。</p>
+        <p>操作：
+          <b>方向键 / WASD / 触控方向键 / 滑动</b>
+        </p>
+        <p>目标：尽量变得更大、更久地存活，并击败更多小蛇/大蛇。</p>
+        <div class="row">
+          <button class="action-btn" id="btn-play">立即开始</button>
+          <button class="action-btn" id="btn-how">玩法说明</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  ;(() => {
+    // ===== 基础设置 =====
+    const cvs = document.getElementById('game');
+    const ctx = cvs.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const statusEl = document.getElementById('status');
+    const overlay = document.getElementById('overlay');
+
+    const CELL = 18;           // 网格尺寸（像素）
+    const SPEED_BASE = 8;      // 基础速度（帧/步）越小越快
+    const BOARD_COLS = 48;     // 逻辑列数（根据屏幕自适应做缩放渲染）
+    const BOARD_ROWS = 30;     // 逻辑行数
+
+    // 根据屏幕缩放画布（保持像素风）
+    function resize() {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const scale = Math.floor(Math.max(1, Math.min(w / (BOARD_COLS*CELL), h / (BOARD_ROWS*CELL))));
+      cvs.width = BOARD_COLS * CELL * scale;
+      cvs.height = BOARD_ROWS * CELL * scale;
+      ctx.imageSmoothingEnabled = false;
+      state.renderScale = scale;
+    }
+    window.addEventListener('resize', resize);
+
+    // ===== 工具函数 =====
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    const randInt = (a, b) => (a + Math.floor(Math.random() * (b - a + 1)));
+    const choice = arr => arr[Math.floor(Math.random() * arr.length)];
+
+    function wrapPos(p) {
+      // 环形世界：超出边界从另一侧出现
+      if (p.x < 0) p.x = BOARD_COLS - 1;
+      if (p.x >= BOARD_COLS) p.x = 0;
+      if (p.y < 0) p.y = BOARD_ROWS - 1;
+      if (p.y >= BOARD_ROWS) p.y = 0;
+      return p;
+    }
+
+    function eq(a,b){ return a.x===b.x && a.y===b.y }
+
+    // ===== 实体定义 =====
+    class Snake {
+      constructor({id, color, len=5, speed=SPEED_BASE, brain='none', timid=false}) {
+        this.id = id;
+        this.color = color;
+        this.body = [];
+        this.dir = {x: 1, y: 0};
+        this.nextDir = {x: 1, y: 0};
+        this.speed = speed; // 每移动一步需要的帧数
+        this.brain = brain; // 'none' 玩家 | 'hunt' 大蛇 | 'flee' 小蛇
+        this.ticks = 0;
+        this.grow = 0;
+        this.alive = true;
+        this.spawn(len);
+        this.timid = timid;
+      }
+      spawn(len){
+        const x = randInt(0, BOARD_COLS-1);
+        const y = randInt(0, BOARD_ROWS-1);
+        this.body = [];
+        for (let i = 0; i < len; i++) {
+          this.body.unshift(wrapPos({x: (x - i + BOARD_COLS) % BOARD_COLS, y}));
+        }
+      }
+      head(){ return this.body[this.body.length-1] }
+      length(){ return this.body.length }
+      setDir(nx, ny){
+        // 禁止反向
+        if (this.dir.x === -nx && this.dir.y === -ny) return;
+        this.nextDir = {x: nx, y: ny};
+      }
+      step(state){
+        if (!this.alive) return;
+        this.ticks++;
+        if (this.ticks % this.speed !== 0) return; // 到步再移动
+        this.dir = this.nextDir; // 应用待转向
+        const h = this.head();
+        const nh = wrapPos({x: h.x + this.dir.x, y: h.y + this.dir.y});
+        // 前进
+        this.body.push(nh);
+        if (this.grow > 0) {
+          this.grow--; // 长度+1
+        } else {
+          this.body.shift();
+        }
+
+        // AI 决策（移动后更新下次方向），防止瞬时蛇身阻塞
+        if (this.brain !== 'none') this.aiDecision(state);
+      }
+      aiDecision(state){
+        // 简单 AI：
+        // 大蛇：朝最近的更小目标（玩家或小蛇）追；
+        // 小蛇：远离最近的更大威胁（玩家或大蛇）。
+        const me = this;
+        const h = me.head();
+        function dist(a,b){
+          const dx = Math.min(Math.abs(a.x-b.x), BOARD_COLS - Math.abs(a.x-b.x));
+          const dy = Math.min(Math.abs(a.y-b.y), BOARD_ROWS - Math.abs(a.y-b.y));
+          return dx+dy; // 曼哈顿（环世界）
+        }
+        // 搜集目标与威胁
+        const others = state.snakes.filter(s=>s!==me && s.alive);
+        let nearestSmaller = null, dSm = 1e9;
+        let nearestBigger = null, dBg = 1e9;
+        for (const s of others){
+          const d = dist(h, s.head());
+          if (s.length() < me.length()) { if (d < dSm) { dSm = d; nearestSmaller = s; } }
+          else if (s.length() > me.length()) { if (d < dBg) { dBg = d; nearestBigger = s; } }
+        }
+        // 选择目标向量
+        let target = null;
+        if (this.brain === 'hunt' && nearestSmaller) target = nearestSmaller.head();
+        if (this.brain === 'flee' && nearestBigger) {
+          // 远离威胁：构造远离的目标
+          const bh = nearestBigger.head();
+          target = { x: (h.x + (h.x - bh.x) + BOARD_COLS) % BOARD_COLS, y: (h.y + (h.y - bh.y) + BOARD_ROWS) % BOARD_ROWS };
+        }
+        // 简单避障 + 转向约束
+        const dirs = [ {x:1,y:0}, {x:-1,y:0}, {x:0,y:1}, {x:0,y:-1} ];
+        function safe(p){
+          // 撞自己或他人身体则不安全
+          for (const s of state.snakes) {
+            if (!s.alive) continue;
+            for (let i = 0; i < s.body.length - 1; i++) { // 身体不含头
+              if (eq(s.body[i], p)) return false;
+            }
+          }
+          return true;
+        }
+        if (target){
+          // 选一个既靠近目标又安全的方向
+          const scored = dirs.map(d=>{
+            if (me.dir.x === -d.x && me.dir.y === -d.y) return {d, score: -1e6};
+            const np = wrapPos({x: h.x + d.x, y: h.y + d.y});
+            const sscore = safe(np) ? 0 : -1e5;
+            const ddx = Math.min(Math.abs(np.x-target.x), BOARD_COLS-Math.abs(np.x-target.x));
+            const ddy = Math.min(Math.abs(np.y-target.y), BOARD_ROWS-Math.abs(np.y-target.y));
+            const ds = -(ddx+ddy);
+            return {d, score: sscore + ds + (Math.random()*0.5)};
+          }).sort((a,b)=>b.score-a.score);
+          if (scored[0].score > -1e6) this.setDir(scored[0].d.x, scored[0].d.y);
+        } else {
+          // 随机游走，尽量不后退
+          const candidates = dirs.filter(d=> !(me.dir.x===-d.x && me.dir.y===-d.y));
+          const d = choice(candidates);
+          this.setDir(d.x, d.y);
+        }
+      }
+    }
+
+    // ===== 游戏状态 =====
+    const state = {
+      snakes: [],
+      player: null,
+      running: false,
+      frame: 0,
+      renderScale: 1,
+      defeated: 0,
+    };
+
+    function newGame(){
+      state.snakes = [];
+      state.defeated = 0;
+      // 玩家
+      const player = new Snake({id:'player', color: getComputedStyle(document.documentElement).getPropertyValue('--player').trim(), len: 6, speed: SPEED_BASE-2});
+      player.brain = 'none';
+      state.player = player;
+      state.snakes.push(player);
+      // 大蛇（猎手）
+      for (let i=0;i<3;i++){
+        const big = new Snake({id:'ai-hunt-'+i, color: getComputedStyle(document.documentElement).getPropertyValue('--ai').trim(), len: randInt(7, 14), speed: clamp(SPEED_BASE-1 + randInt(-1,1), 5, 12), brain: 'hunt'});
+        state.snakes.push(big);
+      }
+      // 小蛇（逃避）
+      for (let i=0;i<8;i++){
+        const sml = new Snake({id:'ai-flee-'+i, color: getComputedStyle(document.documentElement).getPropertyValue('--small').trim(), len: randInt(3,5), speed: clamp(SPEED_BASE + randInt(0,3), 6, 14), brain: 'flee', timid:true});
+        state.snakes.push(sml);
+      }
+      updateHUD();
+      statusEl.textContent = '准备中';
+    }
+
+    function updateHUD(){
+      scoreEl.textContent = `长度：${state.player?.length()||0}｜击败：${state.defeated}`;
+    }
+
+    function gameOver(){
+      state.running = false;
+      statusEl.textContent = '游戏结束';
+      showOverlay(`你被更大的大蛇吃掉了！\n长度：${state.player.length()} ｜ 击败：${state.defeated}`);
+    }
+
+    function showOverlay(msg){
+      overlay.querySelector('h1').textContent = '游戏暂停';
+      const pList = overlay.querySelectorAll('p');
+      if (pList[0]) pList[0].innerHTML = msg.replace(/\n/g,'<br/>');
+      overlay.style.display = 'grid';
+    }
+
+    function hideOverlay(){ overlay.style.display = 'none' }
+
+    // ===== 碰撞 & 规则 =====
+    function handleCollisions(){
+      // 头与身体的碰撞判定（环世界上的网格对齐）
+      const alive = state.snakes.filter(s=>s.alive);
+      for (const a of alive){
+        const ah = a.head();
+        for (const b of alive){
+          if (a===b) continue;
+          // a 的头触到 b 的身体（不含头）
+          for (let i=0;i<b.body.length-1;i++){
+            if (eq(ah, b.body[i])){
+              // 长度决定胜负
+              if (a.length() > b.length()){
+                // a 吃掉 b（b 死亡），a 增长
+                a.grow += Math.max(2, Math.floor(b.length()/2));
+                b.alive = false;
+                // 转化：被吃掉的蛇散落为 2~4 条小蛇
+                scatterSmallSnakes(b);
+                if (a === state.player) state.defeated++;
+              } else if (a.length() < b.length()) {
+                // a 被吃
+                if (a === state.player){ gameOver(); return; }
+                a.alive = false;
+              } else {
+                // 同长：互相弹开（随机一个方向）
+                const dirs = [ {x:1,y:0}, {x:-1,y:0}, {x:0, y:1}, {x:0,y:-1} ];
+                const d = choice(dirs);
+                a.setDir(d.x,d.y);
+              }
+              break;
+            }
+          }
+        }
+      }
+      // 清理死亡蛇
+      state.snakes = state.snakes.filter(s=>s.alive);
+    }
+
+    function scatterSmallSnakes(deadSnake){
+      const n = randInt(2,4);
+      for (let k=0;k<n;k++){
+        const sml = new Snake({id:'scatter-'+Math.random().toString(36).slice(2), color: getComputedStyle(document.documentElement).getPropertyValue('--small').trim(), len: randInt(3,4), speed: clamp(SPEED_BASE + randInt(0,2), 6, 14), brain: 'flee', timid:true});
+        // 以 deadSnake 的任一身体块为中心
+        const base = choice(deadSnake.body);
+        sml.body = [];
+        for (let i=0;i<sml.length();i++){
+          const pos = wrapPos({x: (base.x + randInt(-2,2) + BOARD_COLS)%BOARD_COLS, y: (base.y + randInt(-2,2) + BOARD_ROWS)%BOARD_ROWS});
+          sml.body.unshift(pos);
+        }
+        state.snakes.push(sml);
+      }
+    }
+
+    // ===== 输入控制 =====
+    const keyMap = {
+      ArrowUp: [0,-1], KeyW: [0,-1],
+      ArrowDown: [0,1], KeyS: [0,1],
+      ArrowLeft: [-1,0], KeyA: [-1,0],
+      ArrowRight: [1,0], KeyD: [1,0]
+    };
+    window.addEventListener('keydown', e=>{
+      const p = state.player; if (!p) return;
+      const m = keyMap[e.code];
+      if (m){ p.setDir(m[0], m[1]); e.preventDefault(); }
+    }, {passive:false});
+
+    // 触控按钮
+    document.querySelectorAll('.btn[data-dir]').forEach(btn=>{
+      btn.addEventListener('touchstart', e=>{ e.preventDefault(); const dir = btn.dataset.dir; const p=state.player; if(!p) return; if(dir==='up') p.setDir(0,-1); if(dir==='down') p.setDir(0,1); if(dir==='left') p.setDir(-1,0); if(dir==='right') p.setDir(1,0); }, {passive:false});
+      btn.addEventListener('click', ()=>{ const dir = btn.dataset.dir; const p=state.player; if(!p) return; if(dir==='up') p.setDir(0,-1); if(dir==='down') p.setDir(0,1); if(dir==='left') p.setDir(-1,0); if(dir==='right') p.setDir(1,0); });
+    });
+
+    // 滑动手势（全屏）
+    let touchStart = null;
+    cvs.addEventListener('touchstart', e=>{ if(e.touches[0]) touchStart = {x:e.touches[0].clientX, y:e.touches[0].clientY}; }, {passive:true});
+    cvs.addEventListener('touchend', e=>{
+      if (!touchStart) return;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - touchStart.x; const dy = t.clientY - touchStart.y;
+      const ax = Math.abs(dx), ay = Math.abs(dy);
+      const p = state.player; if (!p) return;
+      if (Math.max(ax, ay) < 24) return; // 忽略小滑动
+      if (ax > ay) p.setDir(dx>0?1:-1, 0); else p.setDir(0, dy>0?1:-1);
+      touchStart = null;
+    }, {passive:true});
+
+    // ===== 渲染 =====
+    function drawGrid(){
+      const scale = state.renderScale;
+      ctx.fillStyle = 'rgba(255,255,255,0.03)';
+      for (let x = 0; x < BOARD_COLS; x++) {
+        for (let y = 0; y < BOARD_ROWS; y++) {
+          if ((x+y)%2===0) continue;
+          ctx.fillRect(x*CELL*scale, y*CELL*scale, CELL*scale, CELL*scale);
+        }
+      }
+    }
+    function drawSnake(s){
+      const scale = state.renderScale;
+      ctx.fillStyle = s.color;
+      for (let i=0;i<s.body.length;i++){
+        const b = s.body[i];
+        const px = b.x*CELL*scale, py = b.y*CELL*scale, ps = CELL*scale;
+        const r = Math.floor(Math.max(4, ps*0.2));
+        // 身体半透明、头部更亮
+        if (i===s.body.length-1){
+          ctx.globalAlpha = 1.0; // 头
+        } else {
+          ctx.globalAlpha = 0.85;
+        }
+        roundRect(px+2, py+2, ps-4, ps-4, r);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function roundRect(x,y,w,h,r){
+      ctx.beginPath();
+      ctx.moveTo(x+r,y);
+      ctx.arcTo(x+w,y,x+w,y+h,r);
+      ctx.arcTo(x+w,y+h,x,y+h,r);
+      ctx.arcTo(x,y+h,x,y,r);
+      ctx.arcTo(x,y,x+w,y,r);
+      ctx.closePath();
+    }
+
+    function render(){
+      const scale = state.renderScale;
+      ctx.clearRect(0,0,cvs.width,cvs.height);
+      // 背景格
+      drawGrid();
+      // 蛇
+      for (const s of state.snakes) drawSnake(s);
+      // 信息
+      updateHUD();
+    }
+
+    // ===== 主循环 =====
+    function loop(){
+      if (state.running){
+        state.frame++;
+        for (const s of state.snakes) s.step(state);
+        handleCollisions();
+        // 动态补充 AI 数量（避免地图过空）
+        const aiSmall = state.snakes.filter(s=>s.brain==='flee').length;
+        if (aiSmall < 6 && Math.random()<0.02){
+          const sml = new Snake({id:'spawn-'+Math.random().toString(36).slice(2), color: getComputedStyle(document.documentElement).getPropertyValue('--small').trim(), len: randInt(3,5), speed: clamp(SPEED_BASE + randInt(-1,2), 6, 14), brain:'flee', timid:true});
+          state.snakes.push(sml);
+        }
+        const aiBig = state.snakes.filter(s=>s.brain==='hunt').length;
+        if (aiBig < 3 && Math.random()<0.01){
+          const big = new Snake({id:'spawnB-'+Math.random().toString(36).slice(2), color: getComputedStyle(document.documentElement).getPropertyValue('--ai').trim(), len: randInt(7,12), speed: clamp(SPEED_BASE-1 + randInt(-1,1), 5, 12), brain:'hunt'});
+          state.snakes.push(big);
+        }
+      }
+      render();
+      requestAnimationFrame(loop);
+    }
+
+    // ===== UI 交互 =====
+    document.getElementById('btn-start').addEventListener('click', ()=>{ state.running = true; statusEl.textContent='进行中'; hideOverlay(); });
+    document.getElementById('btn-pause').addEventListener('click', ()=>{ state.running = false; statusEl.textContent='已暂停'; overlay.style.display='grid'; });
+    document.getElementById('btn-restart').addEventListener('click', ()=>{ newGame(); state.running = true; statusEl.textContent='进行中'; hideOverlay(); });
+    document.getElementById('btn-play').addEventListener('click', ()=>{ newGame(); state.running = true; statusEl.textContent='进行中'; hideOverlay(); });
+    document.getElementById('btn-how').addEventListener('click', ()=>{
+      showOverlay('规则：吃掉比你短的小蛇会让你变长；若你的头撞到更长的大蛇身体，你会被吃掉。大蛇会追逐更小的目标；小蛇会逃离更大的威胁。世界是环形边界。\n操作：方向键 / WASD / 触控方向键 / 在屏幕上滑动以转向。');
+    });
+
+    // 启动
+    resize();
+    newGame();
+    loop();
+  })();
+  </script>
+</body>
+</html>
